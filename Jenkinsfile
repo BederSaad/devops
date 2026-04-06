@@ -1,8 +1,13 @@
 pipeline {
     agent any
 
-    stages {
+    environment {
+        DOCKER_IMAGE = "bedersaad/devops-spring"
+        DOCKER_TAG = "latest"
+        NAMESPACE = "devops"
+    }
 
+    stages {
         stage('GIT') {
             steps {
                 echo "Getting Project from Git"
@@ -30,5 +35,45 @@ pipeline {
             }
         }
 
+        stage('Docker Build & Push') {
+            steps {
+                echo 'Building Docker image...'
+                sh "docker build -t ${DOCKER_IMAGE}:${DOCKER_TAG} ."
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh "echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin"
+                    sh "docker push ${DOCKER_IMAGE}:${DOCKER_TAG}"
+                }
+            }
+        }
+
+        stage('Kubernetes Deploy') {
+            steps {
+                echo 'Deploying to Kubernetes...'
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/pv-sql.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/pvc-sql.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/deploy-sql.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/service-sql.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/configmap-spring.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/secret-spring.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/deploy-spring.yaml"
+                sh "kubectl apply -f /home/vagrant/k8s-atelier/service-spring.yaml"
+                sh "kubectl rollout restart deployment/spring-app-deployment -n ${NAMESPACE}"
+                sh "kubectl rollout status deployment/spring-app-deployment -n ${NAMESPACE}"
+                sh "kubectl get pods -n ${NAMESPACE}"
+            }
+        }
+    }
+
+    post {
+        success {
+            echo '✅ Pipeline completed successfully!'
+        }
+        failure {
+            echo '❌ Pipeline failed!'
+        }
     }
 }
